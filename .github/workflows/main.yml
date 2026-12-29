@@ -45,15 +45,21 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
               <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
               <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+              <uses-permission android:name="android.permission.WAKE_LOCK"/>
               <application android:label="DK Mods" android:icon="@drawable/icon"
                   android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
+                  <service android:name=".KeepAlive" android:exported="false"
+                      android:stopWithTask="true" android:foregroundServiceType="connectedDevice"/>
               </application>
           </manifest>
           EOF
@@ -83,6 +89,25 @@ jobs:
               private byte[] msg;
               private int pos;
               private boolean needAck, waiting, sending, scanning;
+              private boolean writing, looping;
+              private String[] frames;
+              private int frame;
+              private long hold;
+              private final Runnable playNext = () -> {
+                  if (!looping) return;
+                  String[] part = frames[frame].split("~", 2);
+                  frame = (frame + 1) % frames.length;
+                  hold = Long.parseLong(part[0]);
+                  startJob(part[1]);
+              };
+              private String job;
+              private final Runnable runJob = () -> {
+                  if (writing) { retryJob(); return; }
+                  queue.clear();
+                  queue.addAll(Arrays.asList(job.split("\\n")));
+                  sending = true;
+                  nextMessage();
+              };
               private final Runnable timeout = () -> finishSend(false);
               private final Runnable scanTimeout = () -> { stopScan(); state(false, "لم أجد الشاشة. أغلق التطبيق الأصلي وحاول ثانية."); };
 
@@ -122,14 +147,49 @@ jobs:
 
                   @JavascriptInterface
                   public void send(String lines) {
+                      ui.post(() -> { stopLoop(); startJob(lines); });
+                  }
+
+                  @JavascriptInterface
+                  public void play(String data) {
                       ui.post(() -> {
-                          queue.clear();
-                          queue.addAll(Arrays.asList(lines.split("\n")));
-                          sending = true;
-                          nextMessage();
+                          stopLoop();
+                          frames = data.split("\\|");
+                          frame = 0;
+                          looping = true;
+                          Intent i = new Intent(MainActivity.this, KeepAlive.class);
+                          startForegroundService(i);
+                          playNext.run();
                       });
                   }
+
+                  @JavascriptInterface
+                  public void stop() { ui.post(() -> stopLoop()); }
               }
+
+              private void startJob(String lines) {
+                  job = lines;
+                  ui.removeCallbacks(runJob);
+                  ui.removeCallbacks(timeout);
+                  queue.clear();
+                  msg = null;
+                  waiting = false;
+                  sending = false;
+                  runJob.run();
+              }
+
+              private void retryJob() { ui.postDelayed(runJob, 30); }
+
+              private void stopLoop() {
+                  looping = false;
+                  ui.removeCallbacks(playNext);
+                  ui.removeCallbacks(runJob);
+                  stopService(new Intent(this, KeepAlive.class));
+              }
+
+              // the back button hides the app instead of closing it, so the display keeps running
+              @Override
+              public void onBackPressed() { moveTaskToBack(true); }
 
               private void js(String code) { ui.post(() -> web.evaluateJavascript(code, null)); }
               private void state(boolean ok, String text) { js("window.bleState(" + ok + ",'" + text + "')"); }
@@ -143,6 +203,8 @@ jobs:
                   BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
                   if (adapter == null || !adapter.isEnabled()) { state(false, "شغّل البلوتوث أولاً."); return; }
                   stopScan();
+                  stopLoop();
+                  writing = false;
                   if (gatt != null) { gatt.close(); gatt = null; }
                   scanner = adapter.getBluetoothLeScanner();
                   scanning = true;
@@ -179,7 +241,7 @@ jobs:
                       if (newState == BluetoothProfile.STATE_CONNECTED) g.requestMtu(247);
                       else {
                           g.close();
-                          ui.post(() -> { sending = false; out = null; queue.clear(); ui.removeCallbacks(timeout); });
+                          ui.post(() -> { stopLoop(); sending = false; writing = false; out = null; queue.clear(); ui.removeCallbacks(timeout); });
                           state(false, "انقطع الاتصال.");
                       }
                   }
@@ -216,6 +278,7 @@ jobs:
                   @Override
                   public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
                       ui.postDelayed(() -> {
+                          writing = false;
                           if (status != BluetoothGatt.GATT_SUCCESS) { finishSend(false); return; }
                           if (msg != null && pos < msg.length) writeChunk();
                           else if (!needAck) nextMessage();
@@ -250,7 +313,8 @@ jobs:
                   out.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
                   out.setValue(Arrays.copyOfRange(msg, pos, end));
                   pos = end;
-                  if (!gatt.writeCharacteristic(out)) finishSend(false);
+                  writing = gatt.writeCharacteristic(out);
+                  if (!writing) finishSend(false);
               }
 
               private void finishSend(boolean ok) {
@@ -258,14 +322,59 @@ jobs:
                   queue.clear();
                   msg = null;
                   waiting = false;
-                  if (sending) { sending = false; js("window.bleDone(" + ok + ")"); }
+                  if (!sending) return;
+                  sending = false;
+                  if (looping) ui.postDelayed(playNext, ok ? hold : 1000);
+                  else js("window.bleDone(" + ok + ")");
               }
 
               @Override
               protected void onDestroy() {
+                  stopLoop();
                   if (gatt != null) gatt.close();
                   super.onDestroy();
               }
+          }
+          EOF
+          cat > app/src/main/java/com/pixeleyes/app/KeepAlive.java <<'EOF'
+          package com.pixeleyes.app;
+
+          import android.app.*;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.os.*;
+
+          // keeps the process and the processor awake while frames are being sent
+          public class KeepAlive extends Service {
+              private PowerManager.WakeLock lock;
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  getSystemService(NotificationManager.class).createNotificationChannel(
+                          new NotificationChannel("led", "LED", NotificationManager.IMPORTANCE_LOW));
+                  Notification n = new Notification.Builder(this, "led")
+                          .setContentTitle("DK Mods")
+                          .setContentText("يعرض على الشاشة")
+                          .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                          .setContentIntent(PendingIntent.getActivity(this, 0,
+                                  new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                          .build();
+                  if (Build.VERSION.SDK_INT >= 29)
+                      startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+                  else startForeground(1, n);
+                  lock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dkmods:led");
+                  lock.acquire();
+              }
+
+              @Override
+              public void onDestroy() {
+                  if (lock.isHeld()) lock.release();
+                  super.onDestroy();
+              }
+
+              @Override
+              public IBinder onBind(Intent i) { return null; }
           }
           EOF
       - run: gradle assembleDebug
