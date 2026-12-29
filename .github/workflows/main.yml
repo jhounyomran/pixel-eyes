@@ -38,6 +38,11 @@ jobs:
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
               <application android:label="عيون البكسل"
                   android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true"
@@ -53,23 +58,41 @@ jobs:
           cat > app/src/main/java/com/pixeleyes/app/MainActivity.java <<'EOF'
           package com.pixeleyes.app;
 
+          import android.Manifest;
           import android.app.Activity;
+          import android.bluetooth.*;
+          import android.bluetooth.le.*;
           import android.content.Intent;
+          import android.content.pm.PackageManager;
           import android.net.Uri;
-          import android.os.Bundle;
-          import android.webkit.ValueCallback;
-          import android.webkit.WebChromeClient;
-          import android.webkit.WebView;
+          import android.os.*;
+          import android.webkit.*;
+          import java.util.*;
 
           public class MainActivity extends Activity {
               private ValueCallback<Uri[]> pending;
+              private WebView web;
+              private final Handler ui = new Handler(Looper.getMainLooper());
+              private BluetoothLeScanner scanner;
+              private BluetoothGatt gatt;
+              private BluetoothGattCharacteristic out;
+              private int chunk = 20;
+              private final ArrayDeque<String> queue = new ArrayDeque<>();
+              private byte[] msg;
+              private int pos;
+              private boolean needAck, waiting, sending, scanning;
+              private final Runnable timeout = () -> finishSend(false);
+              private final Runnable scanTimeout = () -> { stopScan(); state(false, "لم أجد الشاشة. أغلق التطبيق الأصلي وحاول ثانية."); };
+
+              private static UUID uuid(String s) { return UUID.fromString("0000" + s + "-0000-1000-8000-00805f9b34fb"); }
 
               @Override
-              protected void onCreate(Bundle state) {
-                  super.onCreate(state);
-                  WebView web = new WebView(this);
+              protected void onCreate(Bundle saved) {
+                  super.onCreate(saved);
+                  web = new WebView(this);
                   web.getSettings().setJavaScriptEnabled(true);
                   web.getSettings().setDomStorageEnabled(true);
+                  web.addJavascriptInterface(new Bridge(), "Native");
                   web.setWebChromeClient(new WebChromeClient() {
                       @Override
                       public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
@@ -90,6 +113,157 @@ jobs:
                       pending = null;
                   }
               }
+
+              class Bridge {
+                  @JavascriptInterface
+                  public void connect() { ui.post(() -> start()); }
+
+                  @JavascriptInterface
+                  public void send(String lines) {
+                      ui.post(() -> {
+                          queue.clear();
+                          queue.addAll(Arrays.asList(lines.split("\n")));
+                          sending = true;
+                          nextMessage();
+                      });
+                  }
+              }
+
+              private void js(String code) { ui.post(() -> web.evaluateJavascript(code, null)); }
+              private void state(boolean ok, String text) { js("window.bleState(" + ok + ",'" + text + "')"); }
+
+              private void start() {
+                  String[] need = Build.VERSION.SDK_INT >= 31
+                          ? new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}
+                          : new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+                  for (String p : need)
+                      if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) { requestPermissions(need, 2); return; }
+                  BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                  if (adapter == null || !adapter.isEnabled()) { state(false, "شغّل البلوتوث أولاً."); return; }
+                  stopScan();
+                  if (gatt != null) { gatt.close(); gatt = null; }
+                  scanner = adapter.getBluetoothLeScanner();
+                  scanning = true;
+                  scanner.startScan(scan);
+                  state(false, "جارٍ البحث عن الشاشة…");
+                  ui.postDelayed(scanTimeout, 10000);
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int code, String[] p, int[] results) {
+                  for (int r : results)
+                      if (r != PackageManager.PERMISSION_GRANTED) { state(false, "يلزم إذن البلوتوث."); return; }
+                  if (results.length > 0) start();
+              }
+
+              private void stopScan() {
+                  ui.removeCallbacks(scanTimeout);
+                  if (scanning) { scanning = false; scanner.stopScan(scan); }
+              }
+
+              private final ScanCallback scan = new ScanCallback() {
+                  @Override
+                  public void onScanResult(int type, ScanResult r) {
+                      String name = r.getScanRecord() == null ? null : r.getScanRecord().getDeviceName();
+                      if (!scanning || name == null || !name.startsWith("MELK-SCRN")) return;
+                      stopScan();
+                      gatt = r.getDevice().connectGatt(MainActivity.this, false, callback, BluetoothDevice.TRANSPORT_LE);
+                  }
+              };
+
+              private final BluetoothGattCallback callback = new BluetoothGattCallback() {
+                  @Override
+                  public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+                      if (newState == BluetoothProfile.STATE_CONNECTED) g.requestMtu(247);
+                      else {
+                          g.close();
+                          ui.post(() -> { sending = false; out = null; queue.clear(); ui.removeCallbacks(timeout); });
+                          state(false, "انقطع الاتصال.");
+                      }
+                  }
+
+                  @Override
+                  public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
+                      chunk = Math.min(180, mtu - 3);
+                      g.discoverServices();
+                  }
+
+                  @Override
+                  public void onServicesDiscovered(BluetoothGatt g, int status) {
+                      BluetoothGattService s = g.getService(uuid("fff0"));
+                      if (s == null) { state(false, "لم أجد خدمة الشاشة."); return; }
+                      out = s.getCharacteristic(uuid("fff3"));
+                      BluetoothGattCharacteristic in = s.getCharacteristic(uuid("fff4"));
+                      g.setCharacteristicNotification(in, true);
+                      BluetoothGattDescriptor d = in.getDescriptor(uuid("2902"));
+                      d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                      g.writeDescriptor(d);
+                  }
+
+                  @Override
+                  public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
+                      ui.post(() -> {
+                          queue.clear();
+                          queue.add("0:55b000");
+                          sending = false;
+                          nextMessage();
+                          state(true, "تم الاتصال بالشاشة.");
+                      });
+                  }
+
+                  @Override
+                  public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
+                      ui.postDelayed(() -> {
+                          if (status != BluetoothGatt.GATT_SUCCESS) { finishSend(false); return; }
+                          if (msg != null && pos < msg.length) writeChunk();
+                          else if (!needAck) nextMessage();
+                      }, 15);
+                  }
+
+                  @Override
+                  public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
+                      byte[] v = c.getValue();
+                      if (v.length == 3 && v[0] == 0x66)
+                          ui.post(() -> { if (waiting) { waiting = false; needAck = false; nextMessage(); } });
+                  }
+              };
+
+              private void nextMessage() {
+                  ui.removeCallbacks(timeout);
+                  String line = queue.poll();
+                  if (line == null) { msg = null; if (sending) finishSend(true); return; }
+                  needAck = line.charAt(0) == '1';
+                  waiting = needAck;
+                  msg = new byte[(line.length() - 2) / 2];
+                  for (int i = 0; i < msg.length; i++)
+                      msg[i] = (byte) Integer.parseInt(line.substring(2 + 2 * i, 4 + 2 * i), 16);
+                  pos = 0;
+                  ui.postDelayed(timeout, 4000);
+                  writeChunk();
+              }
+
+              private void writeChunk() {
+                  if (gatt == null || out == null) { finishSend(false); return; }
+                  int end = Math.min(msg.length, pos + chunk);
+                  out.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+                  out.setValue(Arrays.copyOfRange(msg, pos, end));
+                  pos = end;
+                  if (!gatt.writeCharacteristic(out)) finishSend(false);
+              }
+
+              private void finishSend(boolean ok) {
+                  ui.removeCallbacks(timeout);
+                  queue.clear();
+                  msg = null;
+                  waiting = false;
+                  if (sending) { sending = false; js("window.bleDone(" + ok + ")"); }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (gatt != null) gatt.close();
+                  super.onDestroy();
+              }
           }
           EOF
       - run: gradle assembleDebug
@@ -97,3 +271,4 @@ jobs:
         with:
           name: pixel-eyes-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+concurrency: 
