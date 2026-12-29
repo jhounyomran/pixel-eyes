@@ -299,16 +299,18 @@ function messages(blocks,type){
   out.push('0:'+hex(type===3?[0x55,0xb6,3,screenMode,1+Math.round($('speed').value*.09),width>>8,width&255,0x88]:[0x55,0xb6,1,0,0,0,0,0x88]));
   return out.join('\n');
 }
-let ready=false,busy=false,stream=null,after=null;
+let guard,ready=false,busy=false,stream=null,after=null;
 function transmit(text,then){
   if(!window.Native){say('الإرسال يعمل داخل تطبيق APK فقط.');return}
   if(!ready){say('اتصل بالشاشة أولاً من الإعدادات.');return}
   if(busy){say('انتظر انتهاء الإرسال السابق.');return}
   busy=true;after=then;Native.send(text);
+  // never leave the button locked if the phone side does not answer
+  clearTimeout(guard);guard=setTimeout(()=>{if(busy){busy=false;after=null;say('لم تصل الإجابة. افصل الشاشة وأعد الاتصال.')}},12000);
 }
 window.bleState=(ok,t)=>{ready=ok;$('led').className=ok?'ok':'';$('conn').textContent=ok?'متصل':'غير متصل';if(!ok){busy=false;clearTimeout(stream)}say(t)};
-window.bleDone=ok=>{busy=false;const f=after;after=null;if(!ok){clearTimeout(stream);say('الشاشة لم تؤكد الاستلام.')}else if(f)f();else say('أكدت الشاشة الاستلام.')};
-const halt=()=>{clearTimeout(stream);stream=null;after=null;if(window.Native)Native.stop()};
+window.bleDone=ok=>{clearTimeout(guard);busy=false;const f=after;after=null;if(!ok){clearTimeout(stream);say('الشاشة لم تؤكد الاستلام.')}else if(f)f();else say('أكدت الشاشة الاستلام.')};
+const halt=()=>{clearTimeout(stream);stream=null;after=null;busy=false;if(window.Native&&Native.stop)Native.stop()};
 // one entry per frame: "milliseconds~messages". The Android side repeats them, also in the background
 function entries(it){
   if(it.line){
@@ -318,6 +320,7 @@ function entries(it){
 }
 const loop=list=>{if(!window.Native){say('الإرسال يعمل داخل تطبيق APK فقط.');return false}
   if(!ready){say('اتصل بالشاشة أولاً.');return false}
+  if(!Native.play){say('هذا التأثير يحتاج تحديث ملف build.yml ثم إعادة البناء.');return false}
   Native.play(list.map(([ms,m])=>ms+'~'+m).join('|'));return true};
 function sendItem(it){
   halt();const e=entries(it);
