@@ -26,10 +26,17 @@ input[type=range]{flex:1;accent-color:var(--accent)}
 #pad{touch-action:none;direction:ltr}
 nav{position:fixed;inset:auto 0 0 0;display:flex;justify-content:center;gap:6px;background:var(--card);padding:8px 6px calc(8px + env(safe-area-inset-bottom,0px))}
 nav button{padding:9px 4px;flex:1;min-width:0;font-size:13px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#led{display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff5a5a;margin-inline-end:6px}
+#led.ok{background:var(--accent)}
+#view{position:sticky;top:env(safe-area-inset-top,0px);z-index:2;border:1px solid var(--line)}
+#send{flex:1;font-size:17px}
+nav button{display:flex;flex-direction:column;align-items:center;gap:3px;border-radius:14px}
+nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 </style>
 <style>body{margin:0}[hidden]{display:none!important}</style></head><body>
 <main>
-<h1>عيون البكسل</h1>
+<header><h1>عيون البكسل</h1><button id="connect"><i id="led"></i><span id="conn">اتصال</span></button></header>
 <canvas id="view" aria-label="معاينة الشاشة"></canvas>
 <div class="row"><label for="bright">السطوع</label><input type="range" id="bright" min="10" max="100" value="100"></div>
 <div class="row"><button id="send" class="main">إرسال</button><button id="stopSend">إيقاف الإرسال</button><button id="add">إضافة المعروض للتشغيل المتتالي</button></div>
@@ -37,16 +44,27 @@ nav button{padding:9px 4px;flex:1;min-width:0;font-size:13px}
 
 <section id="t-gal">
   <label class="pick">استيراد GIF من ملفاتي<input type="file" id="file" accept="image/gif"></label>
+  <div class="row" id="cats"></div>
   <div class="grid" id="gal"></div>
   <button id="del">حذف المحدد</button>
 </section>
 
 <section id="t-text" hidden>
-  <input type="text" id="txt" placeholder="اكتب النص هنا" value="أهلاً وسهلاً" dir="auto">
-  <div class="row" id="colors"></div>
+  <div class="row" id="phrases"></div>
+  <input type="text" id="txt" placeholder="اكتب كلمة أو أكثر" value="أهلاً وسهلاً" dir="auto">
+  <p>اللون</p><div class="row" id="colors"></div>
+  <div class="card" id="rgb">
+    <div class="row"><label for="cr">R</label><input type="range" id="cr" max="255" value="255"></div>
+    <div class="row"><label for="cg">G</label><input type="range" id="cg" max="255" value="0"></div>
+    <div class="row"><label for="cb">B</label><input type="range" id="cb" max="255" value="0"></div>
+    <div class="row"><i id="chip" style="width:36px;height:36px;border-radius:50%;background:#f00"></i><button id="toPen">استخدم هذا اللون للرسم</button></div>
+  </div>
+  <p>الخط</p><div class="row" id="fonts"></div>
+  <p>التأثير</p>
   <div class="row" id="moves"></div>
+  <p>الإطار</p><div class="row" id="borders"></div>
   <div class="row"><label for="speed">السرعة</label><input type="range" id="speed" min="1" max="100" value="50"></div>
-  <button id="saveText">حفظ في المعرض</button>
+  <div class="row"><button id="savePhrase">حفظ العبارة</button><button id="dropPhrase">حذف العبارة</button><button id="saveText">حفظ في المعرض</button></div>
 </section>
 
 <section id="t-draw" hidden>
@@ -64,7 +82,7 @@ nav button{padding:9px 4px;flex:1;min-width:0;font-size:13px}
 <section id="t-set" hidden>
   <div class="card"><div class="row"><label>العرض <input type="number" id="w" value="120" disabled min="8" max="128"></label><label>الارتفاع <input type="number" id="h" value="12" disabled min="8" max="64"></label></div>
   <p>المقاس 120×12 حسب سجل شاشتك.</p></div>
-  <button id="connect" class="main">الاتصال بالشاشة</button><button id="test">اختبار الألوان (الصفحة 1)</button>
+  <button id="test">اختبار الألوان (الصفحة 1)</button>
 </section>
 </main>
 <nav></nav>
@@ -98,10 +116,17 @@ function samples(){
   const eyes=(name,color,shape)=>({name,sample:true,frames:[1,1,1,1,.5,.15,.5].map(o=>{const c=cv(),g=ctx(c);
     for(const x of [W*.23,W*.77]){g.fillStyle=color;g.beginPath();g.ellipse(x,H/2,W*.14,H*.4*o,0,0,7);g.fill();
       g.fillStyle='#000';g.fillRect(x-(shape?1:2),H/2-H*.25*o,shape?2:4,H*.5*o)}return{c,ms:170}})});
-  return[eyes('عيون بيضاء','#fff'),eyes('عيون قط','#3f6',1),eyes('عيون نار','#f50',1),eyes('عيون زرقاء','#29f')];
+  const art=(name,color,draw)=>{const c=cv(),g=ctx(c);g.fillStyle=color;draw(g);return{name,sample:true,frames:[{c,ms:200}]}};
+  const rows=(g,x,list)=>list.forEach((r,y)=>[...r].forEach((p,i)=>{if(p==='#')g.fillRect(x+i,y+2,1,1)}));
+  const heart=['.##...##.','####.####','#########','.#######.','..#####..','...###...','....#....'];
+  const arrow=(d)=>g=>{for(let k=0;k<6;k++){const x=12+k*18;for(let y=0;y<10;y++)g.fillRect(d>0?x+5-Math.abs(y-4.5)+.5:x+Math.abs(y-4.5)-.5,y+1,3,1)}};
+  return[art('قلوب','#f22',g=>{for(const x of [12,34,56,77,99])rows(g,x,heart)}),art('سهم يمين','#f22',arrow(1)),art('سهم يسار','#f22',arrow(-1)),eyes('عيون بيضاء','#fff'),eyes('عيون قط','#3f6',1),eyes('عيون نار','#f50',1),eyes('عيون زرقاء','#29f')];
 }
+let cat='all';
 function gallery(){
-  $('gal').replaceChildren(...lib.map((it,i)=>{const b=document.createElement('button'),c=cv(),s=document.createElement('span');
+  $('cats').replaceChildren(...[['all','الكل'],['ready','جاهزة'],['mine','رسوماتي'],['gif','GIF']].map(([v,l])=>{const b=document.createElement('button');b.textContent=l;b.className=cat===v?'on':'';b.onclick=()=>{cat=v;gallery()};return b}));
+  const show=it=>cat==='all'||cat===(it.sample?'ready':/\.gif$/i.test(it.name)?'gif':'mine');
+  $('gal').replaceChildren(...lib.map((it,i)=>{if(!show(it))return'';const b=document.createElement('button'),c=cv(),s=document.createElement('span');
     b.className='item'+(i===sel?' on':'');leds(c,it.frames[0].c);s.textContent=it.name;b.append(c,s);
     b.onclick=()=>{stopList();sel=i;play(it);gallery()};return b}));
 }
@@ -121,27 +146,82 @@ $('file').onchange=async e=>{
   }catch(err){say('تعذرت قراءة الملف. تأكد أنه GIF سليم.')}
 };
 // text
-const colors=[['أحمر','#f33'],['أخضر','#3f6'],['أصفر','#fc0'],['أزرق','#29f'],['أبيض','#fff'],['ملون','rainbow']];
-let color='#f33',move='right';
+const colors=[['RGB','custom'],['أحمر','#ff0000'],['أخضر','#00ff00'],['أزرق','#0000ff'],['أصفر','#ffcc00'],['سماوي','#00ffff'],['بنفسجي','#cc00ff'],['برتقالي','#ff6600'],['وردي','#ff0099'],['أبيض','#ffffff'],['قوس قزح','rainbow'],['قوس قزح متحرك','flow'],['نار','fire'],['جليد','ice']];
+let color='#ff0000',move='scroll',font='bold',border='none';
 function choices(el,list,get,set){
   el.replaceChildren(...list.map(([label,v])=>{const b=document.createElement('button');b.textContent=label;b.className=get()===v?'on':'';
     b.onclick=()=>{set(v);choices(el,list,get,set);makeText()};return b}));
 }
+const custom=()=>'#'+['cr','cg','cb'].map(i=>(+$(i).value).toString(16).padStart(2,'0')).join('');
+const fonts={bold:'bold 12px sans-serif',thin:'12px sans-serif',serif:'bold 12px serif',mono:'bold 12px monospace'};
+function paint(mask,shift){
+  const c=cv(mask.width,12),g=ctx(c),w=mask.width;g.drawImage(mask,0,0);g.globalCompositeOperation='source-in';
+  if(color==='rainbow'||color==='flow'){const hue=['#ff0000','#ffcc00','#00ff00','#00ffff','#0000ff','#cc00ff'];
+    for(let x=0;x<w;x+=4){g.fillStyle=hue[Math.floor((x+shift)/12)%6];g.fillRect(x,0,4,12)}}
+  else if(color==='fire'||color==='ice'){(color==='fire'?['#ffff00','#ff9900','#ff0000']:['#ffffff','#00ffff','#0066ff']).forEach((v,i)=>{g.fillStyle=v;g.fillRect(0,i*4,w,4)})}
+  else{g.fillStyle=color==='custom'?custom():color;g.fillRect(0,0,w,12)}
+  return c;
+}
+function frameDots(g,k){
+  if(border==='none')return;
+  const pts=[];for(let x=0;x<120;x++)pts.push([x,0]);for(let y=1;y<12;y++)pts.push([119,y]);for(let x=118;x>=0;x--)pts.push([x,11]);for(let y=10;y>0;y--)pts.push([0,y]);
+  pts.forEach(([x,y],i)=>{if(border==='solid'||(i+k)%4<2){g.fillStyle=border==='run'?'#ffffff':'#ffcc00';g.fillRect(x,y,1,1)}});
+}
 function textItem(){
-  const t=$('txt').value||' ',font=`bold ${H}px sans-serif`,m=ctx(cv());m.font=font;
-  const tw=Math.ceil(m.measureText(t).width)+1,line=cv(tw,H),g=ctx(line);
-  g.font=font;g.textBaseline='middle';g.textAlign='center';g.direction=/[\u0590-\u08ff]/.test(t)?'rtl':'ltr';
-  if(color==='rainbow'){const gr=g.createLinearGradient(0,0,tw,0);['#f33','#fc0','#3f6','#29f','#c4f'].forEach((c,i)=>gr.addColorStop(i/4,c));g.fillStyle=gr}else g.fillStyle=color;
-  g.fillText(t,tw/2,H/2+1);
-  let xs=[(W-tw)/2];
-  if(move==='right'||move==='left'){xs=[];for(let x=-tw;x<=W;x++)xs.push(move==='right'?x:W-tw-x)}
-  if(move==='swing'){const a=W-tw,n=Math.max(1,Math.abs(a));xs=[];for(let k=0;k<2*n;k++)xs.push(a*(k<n?k:2*n-k)/n)}
-  const ms=260-$('speed').value*2.3;
-  return{name:t,line:move==='still'?null:line,frames:xs.map(x=>{const c=cv();ctx(c).drawImage(line,Math.round(x),0);return{c,ms}})};
+  const t=$('txt').value||' ',m=ctx(cv());m.font=fonts[font];
+  const tw=Math.ceil(m.measureText(t).width)+2,mask=cv(tw,12),g=ctx(mask);
+  g.font=fonts[font];g.textBaseline='middle';g.textAlign='center';g.direction=/[\u0590-\u08ff]/.test(t)?'rtl':'ltr';g.fillStyle='#fff';g.fillText(t,tw/2,7);
+  const mid=Math.round((120-tw)/2),ms=260-$('speed').value*2.3;
+  // [x, y, shift] of every frame, plus optional dimming or column effect
+  let steps=[];
+  if(move==='scroll')for(let x=120;x>-tw;x-=3)steps.push({x});
+  else if(move==='arabic')for(let x=-tw;x<120;x+=3)steps.push({x});
+  else if(move==='swing'){const a=120-tw,n=Math.max(2,Math.ceil(Math.abs(a)/3));for(let k=0;k<2*n;k++)steps.push({x:Math.round(a*(k<n?k:2*n-k)/n)})}
+  else if(move==='blink')t.split(/[,،]/.test(t)?/[,،]/:/\s+/).map(w=>w.trim()).filter(Boolean).forEach(word=>{
+    // one word at a time, centred and squeezed if wider than the screen
+    const ww=Math.ceil(m.measureText(word).width)+2,one=cv(ww,12),o=ctx(one);
+    o.font=fonts[font];o.textBaseline='middle';o.textAlign='center';o.direction=/[\u0590-\u08ff]/.test(word)?'rtl':'ltr';o.fillStyle='#fff';o.fillText(word,ww/2,7);
+    const w=Math.min(120,ww);steps.push({x:Math.round((120-w)/2),mask:one,w,time:ms*5},{x:0,hide:1})});
+  else if(move==='type')for(let k=1;k<=14;k++)steps.push({x:mid,clip:Math.min(1,k/10),rtl:g.direction==='rtl'});
+  else if(move==='drop'){for(let y=-12;y<=0;y+=2)steps.push({x:mid,y});for(let k=0;k<6;k++)steps.push({x:mid})}
+  else if(move==='wave')for(let k=0;k<12;k++)steps.push({x:mid,wave:k});
+  else if(move==='spark')for(let k=0;k<10;k++)steps.push({x:mid,spark:k});
+  else steps=[{x:mid}];
+  if(steps.length===1&&(color==='flow'||border==='run'))steps=Array.from({length:12},()=>({x:mid}));
+  const frames=steps.map((p,k)=>{
+    const c=cv(),d=ctx(c),line=paint(p.mask||mask,color==='flow'?k*4:0);
+    if(p.hide){}
+    else if(p.mask)d.drawImage(line,p.x,0,p.w,12);
+    else if(p.clip){const w=Math.round(tw*p.clip),sx=p.rtl?tw-w:0;if(w)d.drawImage(line,sx,0,w,12,p.x+sx,0,w,12)}
+    else if(p.wave!==undefined)for(let x=0;x<tw;x+=4)d.drawImage(line,x,0,4,12,p.x+x,Math.round(Math.sin((x/4+p.wave)*Math.PI/6)*2),4,12);
+    else d.drawImage(line,p.x,p.y||0);
+    if(p.spark!==undefined){d.fillStyle='#fff';for(let n=0;n<8;n++)d.fillRect((n*47+p.spark*31)%120,(n*5+p.spark*7)%12,1,1)}
+    frameDots(d,k);return{c,ms:p.time||ms};
+  });
+  // the screen can scroll on its own; everything else is streamed by the phone
+  const own=move==='scroll'&&color!=='flow'&&border==='none';
+  return{name:t,frames,line:own?paint(mask,0):null};
 }
 function makeText(){stopList();play(textItem())}
 $('txt').oninput=$('speed').oninput=makeText;
+for(const id of ['cr','cg','cb'])$(id).oninput=()=>{color='custom';$('chip').style.background=custom();showText();makeText()};
+$('toPen').onclick=()=>{$('pen').value=custom();erasing=false;$('erase').className='';say('اختير اللون للقلم.')};
+function showText(){
+  choices($('colors'),colors,()=>color,v=>color=v);
+  choices($('fonts'),[['عريض','bold'],['رفيع','thin'],['كلاسيكي','serif'],['آلة كاتبة','mono']],()=>font,v=>font=v);
+  choices($('moves'),[['متحرك سلس','scroll'],['متحرك للعربي','arabic'],['ثابت','still'],['متأرجح','swing'],['وميض','blink'],['كتابة','type'],['نزول','drop'],['موجة','wave'],['لمعان','spark']],()=>move,v=>move=v);
+  choices($('borders'),[['بدون','none'],['ثابت','solid'],['أضواء دوارة','run']],()=>border,v=>border=v);
+}
 $('saveText').onclick=()=>addItem(textItem());
+// saved phrases
+let phrases=['أهلاً وسهلاً','مغلق','مفتوح','عروض اليوم'];
+try{phrases=JSON.parse(localStorage.getItem('pe2-phrases'))||phrases}catch(e){}
+function keep(){try{localStorage.setItem('pe2-phrases',JSON.stringify(phrases))}catch(e){}chips()}
+function chips(){$('phrases').replaceChildren(...phrases.map(p=>{const b=document.createElement('button');b.textContent=p;
+  b.onclick=()=>{$('txt').value=p;makeText();if(ready)sendItem(cur)};return b}))}
+$('savePhrase').onclick=()=>{const t=$('txt').value.trim();if(t&&!phrases.includes(t)){phrases.push(t);keep();say('حُفظت العبارة.')}};
+$('dropPhrase').onclick=()=>{phrases=phrases.filter(p=>p!==$('txt').value.trim());keep()};
+chips();
 // draw
 let draft,erasing=false;
 function pad(){leds($('pad'),draft[fi].c);$('num').textContent=`${fi+1}/${draft.length}`}
@@ -171,8 +251,8 @@ $('run').onclick=()=>{if(listTimer){stopList();return}if(!list.length)return;let
   (function n(){const it=list[i];play(it);if(ready&&!busy)sendItem(it);i=(i+1)%list.length;listTimer=setTimeout(n,it.sec*1000)})()};
 // Bluetooth protocol taken from the HCI log
 const hex=a=>a.map(v=>v.toString(16).padStart(2,'0')).join('');
-// only white (26) is seen in the log and red (9) is assumed
-const code=(r,g,b)=>r+g+b<90?0:(r>g*2&&r>b*2?9:26);
+// 256-colour palette: 16+36r+6g+b, as seen in the rainbow text of the log
+const code=(r,g,b)=>{const v=36*Math.round(r/51)+6*Math.round(g/51)+Math.round(b/51);return v?16+v:0};
 function pixels(c,x0=0){
   const d=ctx(c).getImageData(x0,0,120,12).data,out=[];
   for(let x=0;x<120;x++)for(let n=0;n<12;n++){const y=x%2?n:11-n,o=(y*120+x)*4;out.push(d[o+3]<110?0:code(d[o],d[o+1],d[o+2]))}
@@ -203,7 +283,7 @@ function transmit(text,then){
   if(busy){say('انتظر انتهاء الإرسال السابق.');return}
   busy=true;after=then;Native.send(text);
 }
-window.bleState=(ok,t)=>{ready=ok;if(!ok){busy=false;clearTimeout(stream)}say(t)};
+window.bleState=(ok,t)=>{ready=ok;$('led').className=ok?'ok':'';$('conn').textContent=ok?'متصل':'غير متصل';if(!ok){busy=false;clearTimeout(stream)}say(t)};
 window.bleDone=ok=>{busy=false;const f=after;after=null;if(!ok){clearTimeout(stream);say('الشاشة لم تؤكد الاستلام.')}else if(f)f();else say('أكدت الشاشة الاستلام.')};
 const halt=()=>{clearTimeout(stream);stream=null;after=null};
 function sendItem(it){
@@ -228,7 +308,8 @@ for(const id of ['w','h'])$(id).onchange=()=>{W=Math.min(128,Math.max(8,+$('w').
   lib=lib.filter(x=>!x.sample);lib.unshift(...samples());sel=0;reset();save();gallery();play(lib[0])};
 function reset(){draft=[{c:cv(),ms:200}];fi=0;pad()}
 for(const [id,label] of [['gal','المعرض'],['text','النص'],['draw','الرسم'],['list','القائمة'],['set','الإعدادات']]){
-  const b=document.createElement('button');b.textContent=label;b.dataset.t=id;b.className=id==='gal'?'on':'';
+  const b=document.createElement('button');const icon={gal:'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5',text:'M5 6h14M12 6v13',draw:'M4 20l4-1L19 8l-3-3L5 16z',list:'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',set:'M4 7h16M4 17h16M9 4v6M15 14v6'}[id];
+  b.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg><span>${label}</span>`;b.dataset.t=id;b.className=id==='gal'?'on':'';
   b.onclick=()=>{tab=id;document.querySelectorAll('section').forEach(s=>s.hidden=s.id!=='t-'+id);
     document.querySelectorAll('nav button').forEach(x=>x.className=x===b?'on':'');if(id==='text')makeText();if(id==='draw'){stopList();pad()}};
   document.querySelector('nav').append(b);
@@ -238,10 +319,9 @@ for(const [id,label] of [['gal','المعرض'],['text','النص'],['draw','ا�
   if(saved){W=saved.W;H=saved.H;$('w').value=W;$('h').value=H}
   lib=samples();
   if(saved)try{lib.push(...await unpack(saved.lib));list=await unpack(saved.list)}catch(e){say('تعذر استرجاع المحفوظات.')}
-  choices($('colors'),colors,()=>color,v=>color=v);
-  choices($('moves'),[['يتحرك يميناً','right'],['يتحرك يساراً','left'],['متأرجح','swing'],['ثابت','still']],()=>move,v=>move=v);
-  // choices() only redraws the text preview on tap
+  showText();
   reset();playlist();sel=0;gallery();play(lib[0]);
+  if(window.Native)Native.connect();
 })();
 </script>
 </body></html>
