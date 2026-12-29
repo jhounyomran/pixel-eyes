@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>عيون البكسل</title>
+<title>DK Mods</title>
 <meta name="claude:search" content="تطبيق عربي للتحكم بشاشة بكسل LED: معرض رسومات متحركة، كتابة نصوص، رسم إطارات، استيراد GIF وتشغيل متتال. LED pixel screen controller preview.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
@@ -36,7 +36,7 @@ nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stro
 </style>
 <style>body{margin:0}[hidden]{display:none!important}</style></head><body>
 <main>
-<header><h1>عيون البكسل</h1><button id="connect"><i id="led"></i><span id="conn">اتصال</span></button></header>
+<header><h1 dir="ltr">DK Mods</h1><button id="connect"><i id="led"></i><span id="conn">اتصال</span></button></header>
 <canvas id="view" aria-label="معاينة الشاشة"></canvas>
 <div class="row"><label for="bright">السطوع</label><input type="range" id="bright" min="10" max="100" value="100"></div>
 <div class="row"><button id="send" class="main">إرسال</button><button id="stopSend">إيقاف الإرسال</button><button id="add">إضافة المعروض للتشغيل المتتالي</button></div>
@@ -62,6 +62,7 @@ nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stro
   <p>الخط</p><div class="row" id="fonts"></div>
   <p>التأثير</p>
   <div class="row" id="moves"></div>
+  <p>وضع الشاشة المحفوظ (تجريبي، مع «متحرك سلس»)</p><div class="row" id="modes"></div>
   <p>الإطار</p><div class="row" id="borders"></div>
   <div class="row"><label for="speed">السرعة</label><input type="range" id="speed" min="1" max="100" value="50"></div>
   <div class="row"><button id="savePhrase">حفظ العبارة</button><button id="dropPhrase">حذف العبارة</button><button id="saveText">حفظ في المعرض</button></div>
@@ -103,7 +104,7 @@ function play(item){
   (function t(){const f=item.frames[i];leds($('view'),f.c);
     if(item.frames.length>1)timer=setTimeout(t,f.ms);i=(i+1)%item.frames.length})();
 }
-function stopList(){clearTimeout(stream);after=null;clearTimeout(listTimer);listTimer=null;$('run').textContent='تشغيل القائمة'}
+function stopList(){clearTimeout(listTimer);listTimer=null;$('run').textContent='تشغيل القائمة'}
 // storage: this phone only
 function save(){
   const pack=a=>a.map(it=>({name:it.name,sec:it.sec,frames:it.frames.map(f=>({d:f.c.toDataURL(),ms:f.ms}))}));
@@ -146,20 +147,40 @@ $('file').onchange=async e=>{
   }catch(err){say('تعذرت قراءة الملف. تأكد أنه GIF سليم.')}
 };
 // text
-const colors=[['RGB','custom'],['أحمر','#ff0000'],['أخضر','#00ff00'],['أزرق','#0000ff'],['أصفر','#ffcc00'],['سماوي','#00ffff'],['بنفسجي','#cc00ff'],['برتقالي','#ff6600'],['وردي','#ff0099'],['أبيض','#ffffff'],['قوس قزح','rainbow'],['قوس قزح متحرك','flow'],['نار','fire'],['جليد','ice']];
-let color='#ff0000',move='scroll',font='bold',border='none';
+const colors=[['RGB','custom'],['أحمر','#ff0000'],['أخضر','#00ff00'],['أزرق','#0000ff'],['أصفر','#ffcc00'],['سماوي','#00ffff'],['بنفسجي','#cc00ff'],['برتقالي','#ff6600'],['وردي','#ff0099'],['أبيض','#ffffff'],['كل حرف لون','letters'],['كل كلمة لون','words'],['قوس قزح','rainbow'],['قوس قزح متحرك','flow'],['نار','fire'],['جليد','ice']];
+let color='#ff0000',move='scroll',font='bold',border='none',screenMode=5;
 function choices(el,list,get,set){
   el.replaceChildren(...list.map(([label,v])=>{const b=document.createElement('button');b.textContent=label;b.className=get()===v?'on':'';
     b.onclick=()=>{set(v);choices(el,list,get,set);makeText()};return b}));
 }
 const custom=()=>'#'+['cr','cg','cb'].map(i=>(+$(i).value).toString(16).padStart(2,'0')).join('');
 const fonts={bold:'bold 12px sans-serif',thin:'12px sans-serif',serif:'bold 12px serif',mono:'bold 12px monospace'};
-function paint(mask,shift){
-  const c=cv(mask.width,12),g=ctx(c),w=mask.width;g.drawImage(mask,0,0);g.globalCompositeOperation='source-in';
-  if(color==='rainbow'||color==='flow'){const hue=['#ff0000','#ffcc00','#00ff00','#00ffff','#0000ff','#cc00ff'];
-    for(let x=0;x<w;x+=4){g.fillStyle=hue[Math.floor((x+shift)/12)%6];g.fillRect(x,0,4,12)}}
-  else if(color==='fire'||color==='ice'){(color==='fire'?['#ffff00','#ff9900','#ff0000']:['#ffffff','#00ffff','#0066ff']).forEach((v,i)=>{g.fillStyle=v;g.fillRect(0,i*4,w,4)})}
-  else{g.fillStyle=color==='custom'?custom():color;g.fillRect(0,0,w,12)}
+const pal=['#ff0000','#00ff00','#0066ff','#ffcc00','#00ffff','#cc00ff','#ff6600','#ffffff'];
+// draw the colours first, then keep only the pixels of the text
+function paint(mask,shift,text,first=0){
+  const w=mask.width,c=cv(w,12),g=ctx(c);
+  const box=(col,x,y,bw,bh)=>{g.fillStyle=col;g.fillRect(x,y,bw,bh)};
+  if(color==='rainbow'||color==='flow'){for(let x=0;x<w;x+=4)box(pal[Math.floor((x+shift)/12)%6],x,0,4,12)}
+  else if(color==='fire'||color==='ice')(color==='fire'?['#ffff00','#ff9900','#ff0000']:['#ffffff','#00ffff','#0066ff']).forEach((v,i)=>box(v,0,i*4,w,4));
+  else if(color==='letters'||color==='words'){
+    const m=ctx(cv());m.font=fonts[font];
+    const full=m.measureText(text).width,left=(w-full)/2,rtl=/[\u0590-\u08ff]/.test(text);
+    const parts=color==='letters'?Array.from(text):text.match(/\S+\s*/g)||[text];
+    let before='',n=first;
+    // Latin text: draw each letter in its own colour, so colours don't spill over
+    if(!rtl){g.font=fonts[font];g.textBaseline='middle';
+      for(const part of parts){const x=left+m.measureText(before).width;before+=part;if(!part.trim())continue;g.fillStyle=pal[n++%8];g.fillText(part,x,7)}
+      return c}
+    // Arabic letters are joined, so colour by columns instead
+    box(pal[n%8],0,0,w,12);
+    for(const part of parts){
+      const from=m.measureText(before).width;before+=part;const to=m.measureText(before).width;
+      if(!part.trim())continue;
+      const x=Math.round(left+full-to);box(pal[n++%8],x,0,Math.round(left+full-from)-x,12);
+    }
+  }
+  else box(color==='custom'?custom():color,0,0,w,12);
+  g.globalCompositeOperation='destination-in';g.drawImage(mask,0,0);
   return c;
 }
 function frameDots(g,k){
@@ -177,11 +198,11 @@ function textItem(){
   if(move==='scroll')for(let x=120;x>-tw;x-=3)steps.push({x});
   else if(move==='arabic')for(let x=-tw;x<120;x+=3)steps.push({x});
   else if(move==='swing'){const a=120-tw,n=Math.max(2,Math.ceil(Math.abs(a)/3));for(let k=0;k<2*n;k++)steps.push({x:Math.round(a*(k<n?k:2*n-k)/n)})}
-  else if(move==='blink')t.split(/[,،]/.test(t)?/[,،]/:/\s+/).map(w=>w.trim()).filter(Boolean).forEach(word=>{
+  else if(move==='blink')t.split(/[,،]/.test(t)?/[,،]/:/\s+/).map(w=>w.trim()).filter(Boolean).forEach((word,index)=>{
     // one word at a time, centred and squeezed if wider than the screen
     const ww=Math.ceil(m.measureText(word).width)+2,one=cv(ww,12),o=ctx(one);
     o.font=fonts[font];o.textBaseline='middle';o.textAlign='center';o.direction=/[\u0590-\u08ff]/.test(word)?'rtl':'ltr';o.fillStyle='#fff';o.fillText(word,ww/2,7);
-    const w=Math.min(120,ww);steps.push({x:Math.round((120-w)/2),mask:one,w,time:ms*5},{x:0,hide:1})});
+    const w=Math.min(120,ww);steps.push({x:Math.round((120-w)/2),mask:one,w,word,index,time:ms*5},{x:0,hide:1})});
   else if(move==='type')for(let k=1;k<=14;k++)steps.push({x:mid,clip:Math.min(1,k/10),rtl:g.direction==='rtl'});
   else if(move==='drop'){for(let y=-12;y<=0;y+=2)steps.push({x:mid,y});for(let k=0;k<6;k++)steps.push({x:mid})}
   else if(move==='wave')for(let k=0;k<12;k++)steps.push({x:mid,wave:k});
@@ -189,7 +210,7 @@ function textItem(){
   else steps=[{x:mid}];
   if(steps.length===1&&(color==='flow'||border==='run'))steps=Array.from({length:12},()=>({x:mid}));
   const frames=steps.map((p,k)=>{
-    const c=cv(),d=ctx(c),line=paint(p.mask||mask,color==='flow'?k*4:0);
+    const c=cv(),d=ctx(c),line=paint(p.mask||mask,color==='flow'?k*4:0,p.word||t,p.index||0);
     if(p.hide){}
     else if(p.mask)d.drawImage(line,p.x,0,p.w,12);
     else if(p.clip){const w=Math.round(tw*p.clip),sx=p.rtl?tw-w:0;if(w)d.drawImage(line,sx,0,w,12,p.x+sx,0,w,12)}
@@ -200,7 +221,7 @@ function textItem(){
   });
   // the screen can scroll on its own; everything else is streamed by the phone
   const own=move==='scroll'&&color!=='flow'&&border==='none';
-  return{name:t,frames,line:own?paint(mask,0):null};
+  return{name:t,frames,line:own?paint(mask,0,t):null};
 }
 function makeText(){stopList();play(textItem())}
 $('txt').oninput=$('speed').oninput=makeText;
@@ -210,6 +231,7 @@ function showText(){
   choices($('colors'),colors,()=>color,v=>color=v);
   choices($('fonts'),[['عريض','bold'],['رفيع','thin'],['كلاسيكي','serif'],['آلة كاتبة','mono']],()=>font,v=>font=v);
   choices($('moves'),[['متحرك سلس','scroll'],['متحرك للعربي','arabic'],['ثابت','still'],['متأرجح','swing'],['وميض','blink'],['كتابة','type'],['نزول','drop'],['موجة','wave'],['لمعان','spark']],()=>move,v=>move=v);
+  choices($('modes'),[0,1,2,3,4,5,6,7,8].map(n=>[String(n),n]),()=>screenMode,v=>screenMode=v);
   choices($('borders'),[['بدون','none'],['ثابت','solid'],['أضواء دوارة','run']],()=>border,v=>border=v);
 }
 $('saveText').onclick=()=>addItem(textItem());
@@ -247,8 +269,9 @@ function playlist(){
     row.append(s,n,'ث',b);return row}));
 }
 $('add').onclick=()=>{if(!cur)return;list.push({name:cur.name,sec:10,frames:cur.frames.slice()});save();playlist();say('أضيف إلى القائمة.')};
-$('run').onclick=()=>{if(listTimer){stopList();return}if(!list.length)return;let i=0;$('run').textContent='إيقاف القائمة';
-  (function n(){const it=list[i];play(it);if(ready&&!busy)sendItem(it);i=(i+1)%list.length;listTimer=setTimeout(n,it.sec*1000)})()};
+$('run').onclick=()=>{if(listTimer){stopList();halt();return}if(!list.length)return;let i=0;$('run').textContent='إيقاف القائمة';
+  if(ready)loopList();
+  (function n(){const it=list[i];play(it);i=(i+1)%list.length;listTimer=setTimeout(n,it.sec*1000)})()};
 // Bluetooth protocol taken from the HCI log
 const hex=a=>a.map(v=>v.toString(16).padStart(2,'0')).join('');
 // 256-colour palette: 16+36r+6g+b, as seen in the rainbow text of the log
@@ -269,11 +292,11 @@ function pack(a){
   return out;
 }
 function messages(blocks,type){
-  const out=[],flag=type===3?5:0;
+  const out=[],flag=type===3?screenMode:0;
   blocks.forEach((px,blk)=>{const d=pack(px),parts=Math.ceil(d.length/508);
     for(let p=0;p<parts;p++)out.push((p===parts-1?'1:':'0:')+hex([0x55,0xc1,p,blocks.length,blk,d.length>>8,d.length&255,type,...d.slice(p*508,p*508+508),flag,0x88]))});
   const width=blocks.length*120;
-  out.push('0:'+hex(type===3?[0x55,0xb6,3,5,9,width>>8,width&255,0x88]:[0x55,0xb6,1,0,0,0,0,0x88]));
+  out.push('0:'+hex(type===3?[0x55,0xb6,3,screenMode,1+Math.round($('speed').value*.09),width>>8,width&255,0x88]:[0x55,0xb6,1,0,0,0,0,0x88]));
   return out.join('\n');
 }
 let ready=false,busy=false,stream=null,after=null;
@@ -285,16 +308,29 @@ function transmit(text,then){
 }
 window.bleState=(ok,t)=>{ready=ok;$('led').className=ok?'ok':'';$('conn').textContent=ok?'متصل':'غير متصل';if(!ok){busy=false;clearTimeout(stream)}say(t)};
 window.bleDone=ok=>{busy=false;const f=after;after=null;if(!ok){clearTimeout(stream);say('الشاشة لم تؤكد الاستلام.')}else if(f)f();else say('أكدت الشاشة الاستلام.')};
-const halt=()=>{clearTimeout(stream);stream=null;after=null};
-function sendItem(it){
-  halt();
+const halt=()=>{clearTimeout(stream);stream=null;after=null;if(window.Native)Native.stop()};
+// one entry per frame: "milliseconds~messages". The Android side repeats them, also in the background
+function entries(it){
   if(it.line){
     const n=Math.min(8,Math.max(1,Math.ceil(it.line.width/120))),long=cv(n*120,12);ctx(long).drawImage(it.line,0,0);
-    transmit(messages(Array.from({length:n},(_,k)=>pixels(long,k*120)),3));return}
-  if(it.frames.length===1){transmit(messages([pixels(it.frames[0].c)],1));return}
-  // animations: the phone sends frame after frame
-  const all=it.frames.map(f=>[messages([pixels(f.c)],1),f.ms]);let i=0;
-  const next=()=>{const[m,ms]=all[i];i=(i+1)%all.length;transmit(m,()=>stream=setTimeout(next,ms))};next();
+    return[[0,messages(Array.from({length:n},(_,k)=>pixels(long,k*120)),3)]]}
+  return it.frames.map(f=>[Math.round(f.ms),messages([pixels(f.c)],1)]);
+}
+const loop=list=>{if(!window.Native){say('الإرسال يعمل داخل تطبيق APK فقط.');return false}
+  if(!ready){say('اتصل بالشاشة أولاً.');return false}
+  Native.play(list.map(([ms,m])=>ms+'~'+m).join('|'));return true};
+function sendItem(it){
+  halt();const e=entries(it);
+  if(e.length===1)transmit(e[0][1]);
+  else if(loop(e))say('يعرض الآن، ويستمر عند الخروج من التطبيق.');
+}
+// the whole playlist as one loop, each item repeated for its duration
+function loopList(){
+  const all=[];
+  for(const it of list){const e=entries(it),dur=it.sec*1000;
+    if(e.length===1){all.push([dur,e[0][1]]);continue}
+    let t=0,i=0;while(t<dur&&all.length<1500){const x=e[i++%e.length];all.push(x);t+=x[0]+150}}
+  halt();return loop(all);
 }
 $('send').onclick=()=>{if(cur)sendItem(cur)};
 $('stopSend').onclick=()=>{halt();say('توقف الإرسال.')};
