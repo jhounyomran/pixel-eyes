@@ -148,7 +148,7 @@ $('file').onchange=async e=>{
 };
 // text
 const colors=[['RGB','custom'],['أحمر','#ff0000'],['أخضر','#00ff00'],['أزرق','#0000ff'],['أصفر','#ffcc00'],['سماوي','#00ffff'],['بنفسجي','#cc00ff'],['برتقالي','#ff6600'],['وردي','#ff0099'],['أبيض','#ffffff'],['كل حرف لون','letters'],['كل كلمة لون','words'],['قوس قزح','rainbow'],['قوس قزح متحرك','flow'],['نار','fire'],['جليد','ice']];
-let color='#ff0000',move='scroll',font='bold',border='none',screenMode=5;
+let color='#ff0000',move='blink',font='bold',border='none',screenMode=2;
 function choices(el,list,get,set){
   el.replaceChildren(...list.map(([label,v])=>{const b=document.createElement('button');b.textContent=label;b.className=get()===v?'on':'';
     b.onclick=()=>{set(v);choices(el,list,get,set);makeText()};return b}));
@@ -231,7 +231,7 @@ function showText(){
   choices($('colors'),colors,()=>color,v=>color=v);
   choices($('fonts'),[['عريض','bold'],['رفيع','thin'],['كلاسيكي','serif'],['آلة كاتبة','mono']],()=>font,v=>font=v);
   choices($('moves'),[['متحرك سلس','scroll'],['متحرك للعربي','arabic'],['ثابت','still'],['متأرجح','swing'],['وميض','blink'],['كتابة','type'],['نزول','drop'],['موجة','wave'],['لمعان','spark']],()=>move,v=>move=v);
-  choices($('modes'),[0,1,2,3,4,5,6,7,8].map(n=>[String(n),n]),()=>screenMode,v=>screenMode=v);
+  choices($('modes'),[0,1,2,3,4,5,6,7,8].map(n=>[n===2?'2 (سلس)':String(n),n]),()=>screenMode,v=>screenMode=v);
   choices($('borders'),[['بدون','none'],['ثابت','solid'],['أضواء دوارة','run']],()=>border,v=>border=v);
 }
 $('saveText').onclick=()=>addItem(textItem());
