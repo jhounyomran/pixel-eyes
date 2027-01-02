@@ -62,7 +62,8 @@ nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stro
   <p>الخط</p><div class="row" id="fonts"></div>
   <p>التأثير</p>
   <div class="row" id="moves"></div>
-  <p>وضع الشاشة المحفوظ (تجريبي، مع «متحرك سلس»)</p><div class="row" id="modes"></div>
+  <button id="store" class="main">حفظ في الشاشة</button>
+  <p>رقم وضع الشاشة لزر الحفظ (تجريبي). مع «وميض» تُرسل كل كلمة في صفحة.</p><div class="row" id="modes"></div>
   <p>الإطار</p><div class="row" id="borders"></div>
   <div class="row"><label for="speed">السرعة</label><input type="range" id="speed" min="1" max="100" value="50"></div>
   <div class="row"><button id="savePhrase">حفظ العبارة</button><button id="dropPhrase">حذف العبارة</button><button id="saveText">حفظ في المعرض</button></div>
@@ -188,6 +189,12 @@ function frameDots(g,k){
   const pts=[];for(let x=0;x<120;x++)pts.push([x,0]);for(let y=1;y<12;y++)pts.push([119,y]);for(let x=118;x>=0;x--)pts.push([x,11]);for(let y=10;y>0;y--)pts.push([0,y]);
   pts.forEach(([x,y],i)=>{if(border==='solid'||(i+k)%4<2){g.fillStyle=border==='run'?'#ffffff':'#ffcc00';g.fillRect(x,y,1,1)}});
 }
+function textMask(){
+  const t=$('txt').value||' ',m=ctx(cv());m.font=fonts[font];
+  const tw=Math.ceil(m.measureText(t).width)+2,mask=cv(tw,12),g=ctx(mask);
+  g.font=fonts[font];g.textBaseline='middle';g.textAlign='center';g.direction=/[\u0590-\u08ff]/.test(t)?'rtl':'ltr';g.fillStyle='#fff';g.fillText(t,tw/2,7);
+  return mask;
+}
 function textItem(){
   const t=$('txt').value||' ',m=ctx(cv());m.font=fonts[font];
   const tw=Math.ceil(m.measureText(t).width)+2,mask=cv(tw,12),g=ctx(mask);
@@ -234,6 +241,15 @@ function showText(){
   choices($('modes'),[0,1,2,3,4,5,6,7,8].map(n=>[n===2?'2 (سلس)':String(n),n]),()=>screenMode,v=>screenMode=v);
   choices($('borders'),[['بدون','none'],['ثابت','solid'],['أضواء دوارة','run']],()=>border,v=>border=v);
 }
+// what is sent here stays on the screen, the phone is not needed afterwards
+$('store').onclick=()=>{
+  const it=textItem();halt();let msg;
+  if(move==='blink'){
+    const words=it.frames.filter((f,i)=>i%2===0),n=Math.min(8,words.length*Math.ceil(4/words.length));
+    msg=messages(Array.from({length:n},(_,k)=>pixels(words[k%words.length].c)),3);
+  }else msg=messages(entriesPages(paint(textMask(),0,it.name)),3);
+  transmit(msg,()=>say(`حُفظ بالوضع ${screenMode}. أغلق التطبيق وانظر ماذا تفعل الشاشة.`));
+};
 $('saveText').onclick=()=>addItem(textItem());
 // saved phrases
 let phrases=['أهلاً وسهلاً','مغلق','مفتوح','عروض اليوم'];
@@ -311,11 +327,16 @@ function transmit(text,then){
 window.bleState=(ok,t)=>{ready=ok;$('led').className=ok?'ok':'';$('conn').textContent=ok?'متصل':'غير متصل';if(!ok){busy=false;clearTimeout(stream)}say(t)};
 window.bleDone=ok=>{clearTimeout(guard);busy=false;const f=after;after=null;if(!ok){clearTimeout(stream);say('الشاشة لم تؤكد الاستلام.')}else if(f)f();else say('أكدت الشاشة الاستلام.')};
 const halt=()=>{clearTimeout(stream);stream=null;after=null;busy=false;if(window.Native&&Native.stop)Native.stop()};
+// like the original app, always fill at least 4 screen widths; short text is repeated
+function entriesPages(line){
+  const w=line.width,n=Math.min(8,Math.max(4,Math.ceil(w/120))),long=cv(n*120,12);
+  for(let x=0;x<n*120;x+=w+24){ctx(long).drawImage(line,x,0);if(w>456)break}
+  return Array.from({length:n},(_,k)=>pixels(long,k*120));
+}
 // one entry per frame: "milliseconds~messages". The Android side repeats them, also in the background
 function entries(it){
   if(it.line){
-    const n=Math.min(8,Math.max(1,Math.ceil(it.line.width/120))),long=cv(n*120,12);ctx(long).drawImage(it.line,0,0);
-    return[[0,messages(Array.from({length:n},(_,k)=>pixels(long,k*120)),3)]]}
+    return[[0,messages(entriesPages(it.line),3)]]}
   return it.frames.map(f=>[Math.round(f.ms),messages([pixels(f.c)],1)]);
 }
 const loop=list=>{if(!window.Native){say('الإرسال يعمل داخل تطبيق APK فقط.');return false}
